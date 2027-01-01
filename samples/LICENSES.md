@@ -31,7 +31,7 @@
   (see https://github.com/gleitz/midi-js-soundfonts#musyngkite).
 - Instruments taken (10 notes each, C3–C5 range): string_ensemble_1, violin,
   french_horn, trumpet, trombone, acoustic_guitar_nylon,
-  acoustic_guitar_steel, electric_guitar_clean.
+  acoustic_guitar_steel, electric_guitar_clean, accordion.
 - Modifications: base64 MP3 extracted from the data-URI JS bundles, trimmed to
   the requested notes, MP3 → OGG Vorbis (-q 4), renamed to MIDI numbers
   (see samples/build_musyng.py).
