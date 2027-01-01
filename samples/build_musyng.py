@@ -17,6 +17,7 @@ WANT = {
     'acoustic_guitar_nylon': ['C3','E3','G3','C4','E4','G4','C5','B4','B3','D4'],
     'acoustic_guitar_steel': ['C3','E3','G3','C4','E4','G4','C5','B4','B3','D4'],
     'electric_guitar_clean': ['C3','E3','G3','C4','E4','G4','C5','B4','B3','D4'],
+    'accordion':         ['C3','E3','G3','C4','E4','G4','C5','B4','B3','D4'],
 }
 
 NOTE_RE = re.compile(r'^([A-G](?:#|b)?)(-?\d+)$')
@@ -36,7 +37,10 @@ def rms_of(path):
 def main():
     os.makedirs(OUT, exist_ok=True)
     report = {}
+    only = set(sys.argv[1:])
     for inst, notes in WANT.items():
+        if only and inst not in only:
+            continue
         url = BASE.format(inst)
         print(f'fetching {inst} ...', flush=True)
         src = urllib.request.urlopen(url).read().decode()

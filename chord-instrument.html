@@ -219,6 +219,7 @@ const SYNTHS = [
   { id: 'acoustic_guitar_nylon', label: 'Nylon Guitar',     gain: 4.6 },
   { id: 'acoustic_guitar_steel', label: 'Steel Guitar',     gain: 4.1 },
   { id: 'electric_guitar_clean', label: 'Electric Guitar',  gain: 7.4 },
+  { id: 'accordion',         label: 'Accordion',     gain: 9 },
 ];
 
 /* ================= WebAudio ================= */
@@ -416,7 +417,7 @@ let lastPlay = null;         /* last chord args, to re-arm after a tempo change 
    a short fade so the cut isn't a click. Percussive/decaying instruments
    (piano, harp, kalimba, guitars…) just ring out naturally. */
 const SUSTAINED = new Set(['sax', 'organ_full', 'harmonica', 'recorder_alto_sus',
-  'strings', 'violin', 'french_horn', 'trumpet', 'trombone']);
+  'strings', 'violin', 'french_horn', 'trumpet', 'trombone', 'accordion']);
 function stopLiveSources(fadeSec) {
   const t = ctx.currentTime;
   latLog(`[STOP] fading ${liveSources.size} live source(s) over ${fadeSec}s`);

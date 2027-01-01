@@ -299,6 +299,23 @@
     "72": "samples/musyng/electric_guitar_clean/72.ogg"
    },
    "pitchShiftFallback": true
+  },
+  "accordion": {
+   "label": "Accordion",
+   "gain": 9,
+   "files": {
+    "48": "samples/musyng/accordion/48.ogg",
+    "52": "samples/musyng/accordion/52.ogg",
+    "55": "samples/musyng/accordion/55.ogg",
+    "59": "samples/musyng/accordion/59.ogg",
+    "60": "samples/musyng/accordion/60.ogg",
+    "62": "samples/musyng/accordion/62.ogg",
+    "64": "samples/musyng/accordion/64.ogg",
+    "67": "samples/musyng/accordion/67.ogg",
+    "71": "samples/musyng/accordion/71.ogg",
+    "72": "samples/musyng/accordion/72.ogg"
+   },
+   "pitchShiftFallback": true
   }
  }
 }
