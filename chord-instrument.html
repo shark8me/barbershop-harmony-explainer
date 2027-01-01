@@ -54,8 +54,42 @@
                 color: rgba(255,255,255,.65); }
   td.cell .shp { position: absolute; bottom: 6px; right: 8px; font-size: 10px;
                  color: rgba(255,255,255,.45); }
+  td.cell .keyhint { position: absolute; top: 5px; right: 7px;
+                     font: 600 10.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+                     color: rgba(255,255,255,.85); background: rgba(0,0,0,.28);
+                     border: 1px solid rgba(255,255,255,.2); border-radius: 4px;
+                     padding: 0 4px; min-width: 17px; text-align: center; }
+  td.cell .keyhint:empty { display: none; }
   td.cell.pressed { transform: scale(.96); filter: brightness(1.55);
                     box-shadow: 0 0 0 2.5px #fff inset, 0 0 14px 3px rgba(255,255,255,.5); }
+  #keysBtn { background: #263042; color: var(--ink); border: 1px solid #3c4a63;
+             border-radius: 6px; padding: 6px 14px; font-size: 13px; cursor: pointer; }
+  #keysBtn:active { filter: brightness(1.4); }
+  /* ---------- keyboard mapping panel ---------- */
+  #keyPanel { display: none; padding: 10px 16px 12px; background: #191c22;
+              border-bottom: 1px solid #2a2e36; }
+  #keyPanel.open { display: block; }
+  .kp-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+             margin-bottom: 8px; }
+  .kp-head .klab { color: var(--dim); font-size: 12px; }
+  .kp-head button { background: #2a2e36; color: var(--ink); border: 1px solid #3a3f49;
+                    border-radius: 6px; padding: 4px 10px; font-size: 12px; cursor: pointer; }
+  .kp-grid { display: grid; gap: 8px; }
+  .kp-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+  .kp-rowlab { min-width: 128px; font-variant: small-caps; font-size: 12.5px; }
+  .kp-rowlab b { color: var(--ink); }
+  .kp-rowlab span { color: var(--dim); font-size: 11px; margin-left: 6px; }
+  .kp-items { display: flex; flex-wrap: wrap; gap: 6px; }
+  .kp-item { display: flex; flex-direction: column; align-items: center; gap: 2px;
+             min-width: 54px; }
+  .kp-key { width: 54px; padding: 4px 0; border-radius: 6px; cursor: pointer;
+            background: #2a2e36; color: var(--ink); border: 1px solid #3a3f49;
+            font: 600 13px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+            text-align: center; text-transform: uppercase; }
+  .kp-key.empty { color: var(--dim); text-transform: none; font-weight: 400; }
+  .kp-key.capturing { border-color: #8ab4ff; box-shadow: 0 0 0 1px #8ab4ff inset;
+                      color: #cfe0ff; }
+  .kp-cap { color: var(--dim); font-size: 10.5px; white-space: nowrap; }
   .hint { padding: 2px 16px 24px; color: var(--dim); font-size: 12px; max-width: 640px; }
   .hint b { color: var(--ink); }
 </style>
@@ -75,8 +109,19 @@
     <option value="arp">Arpeggio</option>
   </select></label>
   <button id="stopBtn" type="button">■ Stop</button>
+  <button id="keysBtn" type="button">Keys…</button>
   <label class="lab">Tempo <input type="range" id="bpmRange" min="40" max="240" value="120" style="vertical-align:middle"> <span id="bpmLab">120</span> BPM</label>
   <span id="status">tap a pad to play</span>
+</div>
+
+<div id="keyPanel">
+  <div class="kp-head">
+    <b>Keyboard mapping</b>
+    <span class="klab">Click a key button, then press a key to rebind · Esc cancels · Backspace clears</span>
+    <button id="keyResetBtn" type="button">Reset defaults</button>
+    <button id="keyCloseBtn" type="button">Close</button>
+  </div>
+  <div id="keyRows" class="kp-grid"></div>
 </div>
 
 <div id="startOverlay">
@@ -389,12 +434,10 @@ function stopLiveSources(fadeSec) {
   });
   liveSources.clear();
 }
-function playChord(tonicIdx, rowOffset, colSemi, qual, synth) {
-  const notes = chordNotes(tonicIdx, rowOffset, colSemi, qual);
+function playNotes(notes, synth) {
   const g = SYNTHS.find(s => s.id === synth).gain * 0.9;
   const arp = modeSel.value === 'arp';
   if (SUSTAINED.has(synth)) stopLiveSources(0.08);
-  lastPlay = { tonicIdx, rowOffset, colSemi, qual, synth };
   const now = ctx.currentTime + 0.02;
   /* arp: one subdivision per voiced note (4 notes per beat grid = 60/bpm/4) */
   const stepSec = arp ? 60 / (+bpmRange.value) / notes.length : 0;
@@ -417,6 +460,105 @@ function playChord(tonicIdx, rowOffset, colSemi, qual, synth) {
     liveSources.add(src);
   }
 }
+function playChord(tonicIdx, rowOffset, colSemi, qual, synth) {
+  lastPlay = { kind: 'chord', tonicIdx, rowOffset, colSemi, qual, synth };
+  const notes = chordNotes(tonicIdx, rowOffset, colSemi, qual);
+  playNotes(notes, synth);
+}
+/* Stradella-style single bass note: fundamental bass (semi 0, the row root) or
+   counterbass (semi +4, a major third above the root) */
+function playBass(tonicIdx, rowOffset, semi, synth) {
+  lastPlay = { kind: 'bass', tonicIdx, rowOffset, semi, synth };
+  playNotes([midiToNote(midiOf(tonicIdx, rowOffset + semi))], synth);
+}
+
+/* ================= keyboard mapping ================= */
+/* actions per row: 'bass' (fundamental), 'counter' (counterbass), 'col:<i>'
+   (chord column index in the current chord set) */
+const KEYMAP_KEY = 'chordInstrument.keymap.v1';
+const DEFAULT_KEYMAP = {
+  T: { bass: 'a', counter: 's', 'col:0': 'd', 'col:1': 'f', 'col:2': 'g', 'col:3': 'h' },
+  S: { bass: 'q', counter: 'w', 'col:0': 'e', 'col:1': 'r', 'col:2': 't', 'col:3': 'y' },
+  D: { bass: 'z', counter: 'x', 'col:0': 'c', 'col:1': 'v', 'col:2': 'b', 'col:3': 'n' },
+};
+function copyKeymap(src) {
+  const out = {};
+  for (const row of ROWS) {
+    out[row.id] = {};
+    for (const a in (src[row.id] || {})) out[row.id][a] = src[row.id][a];
+  }
+  return out;
+}
+function loadKeymap() {
+  try {
+    const raw = localStorage.getItem(KEYMAP_KEY);
+    if (raw) {
+      const saved = JSON.parse(raw);
+      if (saved && typeof saved === 'object') return sanitizeKeymap(copyKeymap(saved));
+    }
+  } catch (e) { console.warn('[keymap] load failed', e); }
+  return copyKeymap(DEFAULT_KEYMAP);
+}
+function sanitizeKeymap(km) {
+  /* drop malformed values and duplicate keys (first binding in ROWS order wins) */
+  const seen = new Set();
+  for (const row of ROWS) {
+    const bind = km[row.id] || {};
+    for (const a of Object.keys(bind)) {
+      const k = normKeyName(bind[a]);
+      if (!k || seen.has(k)) delete bind[a];
+      else { bind[a] = k; seen.add(k); }
+    }
+    km[row.id] = bind;
+  }
+  return km;
+}
+function normKeyName(k) {
+  if (typeof k !== 'string') return null;
+  const s = k === ' ' || k === 'Spacebar' || k === 'space' ? 'space' : k.toLowerCase();
+  return (s === 'space' || (s.length === 1 && s !== ' ')) ? s : null;
+}
+let keymap = loadKeymap();
+function saveKeymap() {
+  try { localStorage.setItem(KEYMAP_KEY, JSON.stringify(keymap)); } catch (e) {}
+}
+let keyIndex = new Map();   /* key -> { rowId, actionId } */
+function rebuildKeyIndex() {
+  keyIndex = new Map();
+  for (const row of ROWS) {
+    const bind = keymap[row.id] || {};
+    for (const a in bind) keyIndex.set(bind[a], { rowId: row.id, actionId: a });
+  }
+}
+function keyForAction(rowId, actionId) {
+  return (keymap[rowId] || {})[actionId] || '';
+}
+/* one key triggers one action: taking an in-use key unbinds it from its old action */
+function setBinding(rowId, actionId, key) {
+  const k = normKeyName(key);
+  if (!keymap[rowId]) keymap[rowId] = {};
+  if (k) {
+    for (const row of ROWS) {
+      const bind = keymap[row.id] || (keymap[row.id] = {});
+      for (const a of Object.keys(bind))
+        if (bind[a] === k && !(row.id === rowId && a === actionId)) delete bind[a];
+    }
+    keymap[rowId][actionId] = k;
+  } else {
+    delete keymap[rowId][actionId];
+  }
+  saveKeymap();
+  rebuildKeyIndex();
+  refreshKeyHints();
+  renderKeyPanel();
+}
+function keyLabel(k) { return k === 'space' ? 'Space' : (k || '').toUpperCase(); }
+function keyFromEvent(ev) {
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return null;
+  if (ev.key === ' ') return 'space';
+  if (typeof ev.key === 'string' && ev.key.length === 1) return ev.key.toLowerCase();
+  return null;
+}
 
 /* ================= UI ================= */
 const keySel = document.getElementById('keySel');
@@ -428,6 +570,11 @@ const grid = document.getElementById('grid');
 const bpmRange = document.getElementById('bpmRange');
 const bpmLab = document.getElementById('bpmLab');
 const startOverlay = document.getElementById('startOverlay');
+const keysBtn = document.getElementById('keysBtn');
+const keyPanel = document.getElementById('keyPanel');
+const keyRows = document.getElementById('keyRows');
+const keyResetBtn = document.getElementById('keyResetBtn');
+const keyCloseBtn = document.getElementById('keyCloseBtn');
 NOTE_NAMES.forEach(n => keySel.add(new Option(n, n)));
 keySel.value = 'G';
 for (const k in SETS) setSel.add(new Option(SETS[k].name, k));
@@ -441,10 +588,25 @@ function degreeLabel(semitoneFromTonic) {
   const s = ((semitoneFromTonic % 12) + 12) % 12;
   return SEMI_NORM[s];
 }
+let curTonicIdx = NOTE_NAMES.indexOf(keySel.value);
+let curCols = SETS[setSel.value].cols;
+const cellEls = new Map();   /* `${rowId}:${actionId}` -> td */
+let capture = null;          /* { rowId, actionId } while awaiting a key press */
+
+function refreshKeyHints() {
+  for (const [k, td] of cellEls) {
+    const [rowId, actionId] = k.split(/:(.+)/);
+    const hint = td.querySelector('.keyhint');
+    if (hint) hint.textContent = keyLabel(keyForAction(rowId, actionId));
+  }
+}
+
 function buildGrid() {
-  const tonicIdx = NOTE_NAMES.indexOf(keySel.value);
+  const tonicIdx = curTonicIdx = NOTE_NAMES.indexOf(keySel.value);
   const set = SETS[setSel.value];
+  curCols = set.cols;
   grid.innerHTML = '';
+  cellEls.clear();
   let hr = document.createElement('tr');
   hr.appendChild(document.createElement('th'));
   for (const c of set.cols) {
@@ -460,7 +622,7 @@ function buildGrid() {
     th.innerHTML = `<span class="root">${FLAT[(tonicIdx + row.offset) % 12]}</span>` +
                    `<span class="fn">${row.fn}</span>`;
     tr.appendChild(th);
-    for (const c of set.cols) {
+    set.cols.forEach((c, idx) => {
       const td = document.createElement('td');
       td.className = 'cell';
       const rootFromTonic = row.offset + c.semi;
@@ -469,43 +631,125 @@ function buildGrid() {
       const isMinor = ['m','m7','dim'].includes(c.q);
       const degHtml = isMinor ? `<i>${deg.toLowerCase()}</i>` : deg;
       td.innerHTML = `<span class="deg">${degHtml}</span>` +
+        `<span class="keyhint"></span>` +
         `<span class="nm">${FLAT[rootPc]}${QUAL[c.q].label !== 'maj' ? QUAL[c.q].label : ''}</span>` +
         `<span class="shp">${c.name}</span>`;
       td.style.background = `hsla(${row.hue},50%,${isMinor ? 30 : 42}%,.85)`;
+      cellEls.set(`${row.id}:col:${idx}`, td);
       const press = ev => {
         ev.preventDefault();
-        /* retrigger guard: same cell within ~120 ms is ignored; different
-           cells always fire immediately */
-        const t = performance.now();
-        if (t - (lastPressAt.get(td) || 0) < 120) return;
-        lastPressAt.set(td, t);
-        unlock();   /* resume ctx synchronously inside the gesture (iPad-safe) */
-        window.__latT0 = performance.now();
-        armOnset();
-        latMark('pointerdown');
-        pressCell(tonicIdx, row, c, td);
+        triggerAction(row.id, `col:${idx}`, 'pointerdown');
       };
       td.addEventListener('pointerdown', press);
       td.addEventListener('contextmenu', e => e.preventDefault());
       tr.appendChild(td);
-    }
+    });
     grid.appendChild(tr);
   }
+  refreshKeyHints();
+  renderKeyPanel();
 }
 const lastPressAt = new Map();
 
-function pressCell(tonicIdx, row, col, td) {
-  td.classList.add('pressed');
-  setTimeout(() => td.classList.remove('pressed'), 140);
-  playChord(tonicIdx, row.offset, col.semi, col.q, synthSel.value);
+function triggerAction(rowId, actionId, source) {
+  const row = ROWS.find(r => r.id === rowId);
+  if (!row) return;
+  let col = null, colIdx = -1;
+  if (actionId.startsWith('col:')) {
+    colIdx = Number(actionId.slice(4));
+    col = curCols[colIdx];
+    if (!col) return;
+  }
+  /* retrigger guard: same action within ~120 ms is ignored; different
+     actions always fire immediately */
+  const pressKey = `${rowId}:${actionId}`;
+  const t = performance.now();
+  if (t - (lastPressAt.get(pressKey) || 0) < 120) return;
+  lastPressAt.set(pressKey, t);
+  unlock();   /* resume ctx synchronously inside the gesture (iPad-safe) */
+  window.__latT0 = performance.now();
+  armOnset();
+  latMark(source || 'trigger');
+  const td = cellEls.get(pressKey);
+  if (td) {
+    td.classList.add('pressed');
+    setTimeout(() => td.classList.remove('pressed'), 140);
+  }
+  const synth = synthSel.value;
   const acState = ctx.state;
-  const rootPc = FLAT[((tonicIdx + row.offset + col.semi) % 12 + 12) % 12];
+  const audioNote = acState !== 'running' ? ` · ⚠ audio ${acState}` : '';
+  if (actionId === 'bass' || actionId === 'counter') {
+    const semi = actionId === 'counter' ? 4 : 0;
+    playBass(curTonicIdx, row.offset, semi, synth);
+    const rootPc = FLAT[(((curTonicIdx + row.offset + semi) % 12) + 12) % 12];
+    const deg = degreeLabel(row.offset + semi);
+    status(`<span class="rn">${deg}</span> ${rootPc}` +
+           ` · ${actionId === 'counter' ? 'counterbass' : 'bass'}` +
+           ` · ${row.fn} row · ${synth}${audioNote}`);
+    return;
+  }
+  playChord(curTonicIdx, row.offset, col.semi, col.q, synth);
+  const rootPc = FLAT[((curTonicIdx + row.offset + col.semi) % 12 + 12) % 12];
   const deg = degreeLabel(row.offset + col.semi);
   const minor = ['m','m7','dim'].includes(col.q);
   status(`<span class="rn">${minor ? deg.toLowerCase() : deg}</span>` +
          ` ${rootPc}${QUAL[col.q].label === 'maj' ? '' : QUAL[col.q].label}` +
-         ` · ${row.fn} row · ${synthSel.value}` +
-         (acState !== 'running' ? ` · ⚠ audio ${acState}` : ''));
+         ` · ${row.fn} row · ${synth}${audioNote}`);
+}
+
+/* ---------- key mapping panel ---------- */
+function actionCaption(actionId) {
+  if (actionId === 'bass') return 'bass';
+  if (actionId === 'counter') return 'counterbass';
+  const idx = Number(actionId.slice(4));
+  const col = curCols[idx];
+  return col ? col.name : `col ${idx + 1}`;
+}
+function renderKeyPanel() {
+  keyRows.innerHTML = '';
+  const tonicIdx = NOTE_NAMES.indexOf(keySel.value);
+  for (const row of ROWS) {
+    const rowDiv = document.createElement('div');
+    rowDiv.className = 'kp-row';
+    const lab = document.createElement('div');
+    lab.className = 'kp-rowlab';
+    lab.innerHTML = `<b>${FLAT[(tonicIdx + row.offset) % 12]}</b> ${row.fn}`;
+    rowDiv.appendChild(lab);
+    const items = document.createElement('div');
+    items.className = 'kp-items';
+    const actions = ['bass', 'counter', ...curCols.map((_, i) => `col:${i}`)];
+    for (const actionId of actions) {
+      const item = document.createElement('div');
+      item.className = 'kp-item';
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'kp-key';
+      const k = keyForAction(row.id, actionId);
+      const isCapturing = capture && capture.rowId === row.id && capture.actionId === actionId;
+      if (isCapturing) { btn.classList.add('capturing'); btn.textContent = '…'; }
+      else if (k) btn.textContent = keyLabel(k);
+      else { btn.classList.add('empty'); btn.textContent = '—'; }
+      btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        capture = { rowId: row.id, actionId };
+        renderKeyPanel();
+      });
+      const cap = document.createElement('div');
+      cap.className = 'kp-cap';
+      cap.textContent = actionCaption(actionId);
+      item.appendChild(btn);
+      item.appendChild(cap);
+      items.appendChild(item);
+    }
+    rowDiv.appendChild(items);
+    keyRows.appendChild(rowDiv);
+  }
+}
+function setPanelOpen(open) {
+  keyPanel.classList.toggle('open', open);
+  keysBtn.textContent = open ? 'Hide keys' : 'Keys…';
+  capture = null;
+  if (open) renderKeyPanel();
 }
 
 keySel.addEventListener('change', buildGrid);
@@ -520,8 +764,11 @@ function applyBpm(rearm) {
   const bpm = +bpmRange.value;
   bpmLab.textContent = bpm;
   if (rearm && lastPlay) {
-    playChord(lastPlay.tonicIdx, lastPlay.rowOffset, lastPlay.colSemi,
-              lastPlay.qual, lastPlay.synth);
+    if (lastPlay.kind === 'bass')
+      playBass(lastPlay.tonicIdx, lastPlay.rowOffset, lastPlay.semi, lastPlay.synth);
+    else
+      playChord(lastPlay.tonicIdx, lastPlay.rowOffset, lastPlay.colSemi,
+                lastPlay.qual, lastPlay.synth);
   }
 }
 bpmRange.addEventListener('input', () => applyBpm(true));
@@ -533,6 +780,52 @@ startOverlay.addEventListener('pointerdown', ev => {
 });
 /* also accept any first touch on the page (e.g. a pad press under the overlay) */
 document.addEventListener('pointerdown', () => unlock(), { once: true, capture: true });
+
+/* ---------- keyboard triggers ---------- */
+keysBtn.addEventListener('click', () => setPanelOpen(!keyPanel.classList.contains('open')));
+keyCloseBtn.addEventListener('click', () => setPanelOpen(false));
+keyResetBtn.addEventListener('click', () => {
+  keymap = copyKeymap(DEFAULT_KEYMAP);
+  capture = null;
+  saveKeymap();
+  rebuildKeyIndex();
+  refreshKeyHints();
+  renderKeyPanel();
+});
+function isEditableTarget(t) {
+  if (!t || !(t instanceof Element)) return false;
+  if (t.isContentEditable) return true;
+  const tag = t.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  return !!t.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]');
+}
+document.addEventListener('keydown', ev => {
+  if (capture) {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (ev.key === 'Escape') { capture = null; renderKeyPanel(); return; }
+    if (ev.key === 'Backspace' || ev.key === 'Delete') {
+      setBinding(capture.rowId, capture.actionId, '');
+      capture = null;
+      return;
+    }
+    const k = keyFromEvent(ev);
+    if (!k) return;                 /* ignore modifier-only / non-printable keys */
+    const { rowId, actionId } = capture;
+    capture = null;
+    setBinding(rowId, actionId, k);
+    return;
+  }
+  if (ev.repeat) return;
+  if (isEditableTarget(ev.target)) return;
+  const k = keyFromEvent(ev);
+  if (!k) return;
+  const hit = keyIndex.get(k);
+  if (!hit) return;
+  ev.preventDefault();
+  triggerAction(hit.rowId, hit.actionId, 'keydown');
+});
+rebuildKeyIndex();
 buildGrid();
 /* fetch + decode all samples at page load (not gesture-gated; the loader
    itself waits on unlockPromise only if decode stalls pre-gesture) */
